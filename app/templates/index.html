@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FoodBridge AI — Food Surplus Prediction &amp; Redistribution</title>
+  <link rel="stylesheet" href="/static/css/styles.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo">FB</div>
+        <div>
+          <h1>FoodBridge AI</h1>
+          <p>Surplus &amp; Redistribution</p>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-btn active" data-tab="overview">Overview &amp; Impact</button>
+        <button class="nav-btn" data-tab="forecast">Demand Forecasting</button>
+        <button class="nav-btn" data-tab="donations">Donations &amp; Safety</button>
+        <button class="nav-btn" data-tab="optimise">Match &amp; Optimise</button>
+        <button class="nav-btn" data-tab="collections">Collections &amp; Orgs</button>
+        <button class="nav-btn" data-tab="assistant">Gemini Assistant</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div id="geminiBadge" class="badge badge-muted">Gemini: Checking...</div>
+        <a href="/docs" target="_blank" class="docs-link">OpenAPI / Swagger UI →</a>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <div id="syntheticBanner" class="banner banner-warn hidden">
+        <strong>Synthetic Demo Data Active:</strong> Seeded organisations, demand history, and collections are clearly labelled synthetic pilot records. Do not report these figures as real-world impact.
+      </div>
+      <div id="toast" class="toast hidden"></div>
+
+      <!-- TAB 1: OVERVIEW & IMPACT -->
+      <section id="tab-overview" class="tab-panel active">
+        <header class="page-header">
+          <div>
+            <h2>Overview &amp; Redistribution Impact</h2>
+            <p class="subtitle">Verified collection records are tracked separately from estimated equivalents.</p>
+          </div>
+          <button class="btn btn-secondary" onclick="loadOverview()">Refresh</button>
+        </header>
+
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <span class="kpi-label">Verified Collected</span>
+            <span class="kpi-value" id="kpiVerifiedKg">—</span>
+            <span class="kpi-meta">From confirmed collection records</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Estimated Meals Eq.*</span>
+            <span class="kpi-value" id="kpiMeals">—</span>
+            <span class="kpi-meta">Assumption: 2.5 meals / kg</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Estimated CO₂e Avoided*</span>
+            <span class="kpi-value" id="kpiCo2">—</span>
+            <span class="kpi-meta">Assumption: 2.5 kg CO₂e / kg food</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Completion Rate</span>
+            <span class="kpi-value" id="kpiCompletion">—</span>
+            <span class="kpi-meta" id="kpiCounts">—</span>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <h3>Pilot Network Map (Donors &amp; Recipients)</h3>
+            <div id="networkMap" class="map-box"></div>
+            <p class="caption">Blue markers: Donors · Green markers: Recipients (NGOs / Shelters)</p>
+          </div>
+          <div class="card">
+            <h3>Verified Collected by Food Category (kg)</h3>
+            <div class="chart-box">
+              <canvas id="categoryChart"></canvas>
+            </div>
+            <p class="caption" id="impactDisclaimer"></p>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: DEMAND FORECASTING -->
+      <section id="tab-forecast" class="tab-panel">
+        <header class="page-header">
+          <div>
+            <h2>Demand Forecasting &amp; Surplus Estimation</h2>
+            <p class="subtitle">Chronological train/test evaluation comparing baselines against XGBoost.</p>
+          </div>
+        </header>
+
+        <div class="card">
+          <form id="forecastForm" class="form-grid">
+            <label>Donor
+              <select id="fcDonor" required></select>
+            </label>
+            <label>Food Category
+              <select id="fcCategory">
+                <option value="prepared_meal">prepared_meal</option>
+                <option value="bakery">bakery</option>
+                <option value="produce">produce</option>
+                <option value="dairy">dairy</option>
+                <option value="packaged">packaged</option>
+              </select>
+            </label>
+            <label>Horizon (days)
+              <input type="number" id="fcHorizon" value="7" min="1" max="30" />
+            </label>
+            <label>Model
+              <select id="fcModel">
+                <option value="auto">Auto (lowest RMSE)</option>
+                <option value="seasonal_naive">Seasonal Naive (lag-7)</option>
+                <option value="moving_average">Moving Average (7d)</option>
+                <option value="exponential_smoothing">Exponential Smoothing</option>
+                <option value="xgboost">XGBoost (ML)</option>
+              </select>
+            </label>
+            <label>Planned Qty (optional, for surplus)
+              <input type="number" id="fcPlanned" placeholder="e.g. 110" step="0.5" min="0" />
+            </label>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary">Generate Forecast</button>
+            </div>
+          </form>
+        </div>
+
+        <div id="forecastNotice" class="banner banner-info hidden"></div>
+
+        <div class="grid-2">
+          <div class="card">
+            <h3>Historical Demand &amp; Forecast</h3>
+            <div class="chart-box">
+              <canvas id="forecastChart"></canvas>
+            </div>
+          </div>
+          <div class="card">
+            <h3>Model Evaluation (Chronological Hold-out)</h3>
+            <table class="table" id="metricsTable">
+              <thead>
+                <tr><th>Model</th><th>MAE</th><th>RMSE</th><th>WAPE (%)</th></tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+            <h4 class="mt-16">Upcoming Predictions</h4>
+            <table class="table" id="predictionsTable">
+              <thead>
+                <tr><th>Date</th><th>Forecast</th><th>Range</th><th>Est. Surplus</th></tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Upload Historical Demand CSV</h3>
+          <p class="caption">Columns: <code>record_date,food_category,quantity_prepared,quantity_sold[,quantity_leftover,unit,is_holiday,is_event]</code></p>
+          <form id="csvForm" class="inline-form">
+            <select id="csvDonor" required></select>
+            <input type="file" id="csvFile" accept=".csv" required />
+            <button type="submit" class="btn btn-secondary">Upload CSV</button>
+          </form>
+        </div>
+      </section>
+
+      <!-- TAB 3: DONATIONS & SAFETY -->
+      <section id="tab-donations" class="tab-panel">
+        <header class="page-header">
+          <div>
+            <h2>Surplus Donations &amp; Food Safety Rules</h2>
+            <p class="subtitle">Decision-support filter only — does NOT certify food safety. Human confirmation required.</p>
+          </div>
+        </header>
+
+        <div class="card">
+          <h3>Log New Surplus Donation</h3>
+          <form id="donationForm" class="form-grid">
+            <label>Donor
+              <select id="donDonor" required></select>
+            </label>
+            <label>Title / Description
+              <input type="text" id="donTitle" required placeholder="e.g. Lunch Rice & Curry" />
+            </label>
+            <label>Category
+              <select id="donCategory">
+                <option value="prepared_meal">prepared_meal</option>
+                <option value="bakery">bakery</option>
+                <option value="produce">produce</option>
+                <option value="dairy">dairy</option>
+                <option value="packaged">packaged</option>
+              </select>
+            </label>
+            <label>Quantity
+              <input type="number" id="donQty" required step="0.5" min="0.5" value="15" />
+            </label>
+            <label>Unit
+              <select id="donUnit">
+                <option value="kg">kg</option>
+                <option value="portions">portions (0.4 kg est.)</option>
+                <option value="items">items (0.25 kg est.)</option>
+              </select>
+            </label>
+            <label>Storage Condition
+              <select id="donStorage">
+                <option value="hot_held">hot_held</option>
+                <option value="refrigerated">refrigerated</option>
+                <option value="frozen">frozen</option>
+                <option value="ambient">ambient</option>
+              </select>
+            </label>
+            <label>Prepared At
+              <input type="datetime-local" id="donPrepared" required />
+            </label>
+            <label>Collection Deadline
+              <input type="datetime-local" id="donDeadline" required />
+            </label>
+            <label class="checkbox-label">
+              <input type="checkbox" id="donConfirm" checked />
+              Donor confirms safe handling &amp; storage metadata
+            </label>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary">Save &amp; Validate Safety</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <h3>Active &amp; Recent Donations</h3>
+          <div class="table-wrap">
+            <table class="table" id="donationsTable">
+              <thead>
+                <tr>
+                  <th>Title</th><th>Donor</th><th>Category</th><th>Qty (kg)</th>
+                  <th>Storage</th><th>Safety Status</th><th>Lifecycle</th><th>Action</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: MATCH & OPTIMISE -->
+      <section id="tab-optimise" class="tab-panel">
+        <header class="page-header">
+          <div>
+            <h2>Matching &amp; Google OR-Tools Allocation Optimisation</h2>
+            <p class="subtitle">Compares capacity- and deadline-aware OR-Tools optimisation against nearest-eligible baseline.</p>
+          </div>
+        </header>
+
+        <div class="card">
+          <div class="inline-form">
+            <label>Max Distance (km)
+              <input type="number" id="optMaxDist" value="25" min="1" max="100" />
+            </label>
+            <button class="btn btn-primary" onclick="runOptimisation('ortools_optimised')">Run OR-Tools Optimiser</button>
+            <button class="btn btn-secondary" onclick="runOptimisation('nearest_baseline')">Run Nearest Baseline</button>
+          </div>
+        </div>
+
+        <div id="optSummary" class="kpi-grid hidden">
+          <div class="kpi-card">
+            <span class="kpi-label">Solver / Method</span>
+            <span class="kpi-value small" id="optMethod">—</span>
+            <span class="kpi-meta" id="optSolverStatus">—</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Allocated Surplus</span>
+            <span class="kpi-value" id="optAllocated">—</span>
+            <span class="kpi-meta" id="optAllocRate">—</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Weighted Avg Distance</span>
+            <span class="kpi-value" id="optAvgDist">—</span>
+            <span class="kpi-meta" id="optDistDelta">—</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Objective Cost</span>
+            <span class="kpi-value" id="optCost">—</span>
+            <span class="kpi-meta" id="optUnalloc">—</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Proposed Allocations</h3>
+          <div class="table-wrap">
+            <table class="table" id="allocationsTable">
+              <thead>
+                <tr>
+                  <th>Donation</th><th>Donor</th><th>Recipient</th>
+                  <th>Qty (kg)</th><th>Distance</th><th>Urgency</th><th>Action</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: COLLECTIONS & ORGS -->
+      <section id="tab-collections" class="tab-panel">
+        <header class="page-header">
+          <div>
+            <h2>Collection Tracking &amp; Organisations</h2>
+            <p class="subtitle">Update pickup statuses to record verified quantities and release recipient capacity.</p>
+          </div>
+        </header>
+
+        <div class="card">
+          <h3>Collection Records</h3>
+          <div class="table-wrap">
+            <table class="table" id="collectionsTable">
+              <thead>
+                <tr>
+                  <th>Donation</th><th>Recipient</th><th>Scheduled (kg)</th>
+                  <th>Collected (kg)</th><th>Status</th><th>Update</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Register Organisation (Donor or Recipient)</h3>
+          <form id="orgForm" class="form-grid">
+            <label>Name <input type="text" id="orgName" required /></label>
+            <label>Type
+              <select id="orgType">
+                <option value="recipient">recipient (NGO / Shelter)</option>
+                <option value="donor">donor</option>
+                <option value="both">both</option>
+              </select>
+            </label>
+            <label>Category <input type="text" id="orgCat" value="ngo" /></label>
+            <label>Address <input type="text" id="orgAddr" required placeholder="Area, City" /></label>
+            <label>Latitude <input type="number" step="0.0001" id="orgLat" value="12.935" required /></label>
+            <label>Longitude <input type="number" step="0.0001" id="orgLon" value="77.625" required /></label>
+            <label>Recipient Max Capacity (kg) <input type="number" id="orgCap" value="40" min="1" /></label>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary">Register Organisation</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <h3>Registered Organisations</h3>
+          <div class="table-wrap">
+            <table class="table" id="orgsTable">
+              <thead>
+                <tr><th>Name</th><th>Type</th><th>Category</th><th>Address</th><th>Capacity</th><th>Source</th></tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 6: GEMINI ASSISTANT -->
+      <section id="tab-assistant" class="tab-panel">
+        <header class="page-header">
+          <div>
+            <h2>AI Operations Assistant (Google Gemini Free Tier)</h2>
+            <p class="subtitle">Explains forecasts, allocations, and impact grounded in live data. Never certifies food safety.</p>
+          </div>
+        </header>
+
+        <div class="card">
+          <div class="assistant-presets">
+            <button class="btn btn-secondary" onclick="quickAsk('Summarize our current verified redistribution impact and note any synthetic data limitations.', 'impact')">Summarize Impact</button>
+            <button class="btn btn-secondary" onclick="quickAsk('Explain how our demand forecasting pipeline avoids data leakage and which metrics we use.', 'forecast')">Explain Forecasting</button>
+            <button class="btn btn-secondary" onclick="quickAsk('Explain how OR-Tools optimisation improves over the nearest-recipient baseline.', 'allocation')">Explain Optimisation</button>
+          </div>
+          <div id="chatLog" class="chat-log"></div>
+          <form id="assistantForm" class="chat-input-row">
+            <input type="text" id="assistantInput" placeholder="Ask about forecasts, allocations, or impact..." required />
+            <button type="submit" class="btn btn-primary">Send</button>
+          </form>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+# Core API & Web
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+pydantic>=2.9.0
+pydantic-settings>=2.5.0
+python-multipart>=0.0.12
+python-dotenv>=1.0.1
+jinja2>=3.1.4
+
+# Database
+sqlalchemy>=2.0.35
+
+# Data & ML Forecasting
+pandas>=2.2.3
+numpy>=2.1.0
+scikit-learn>=1.5.2
+statsmodels>=0.14.4
+xgboost>=2.1.2
+
+# Optimisation
+ortools>=9.11.4210
+
+# Optional LLM Assistant (Google Gemini / AI Studio free tier)
+google-genai>=1.0.0
+
+# Testing
+pytest>=8.3.3
+httpx>=0.27.2
